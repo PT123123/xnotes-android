@@ -86,10 +86,16 @@ class PdfSource private constructor(
     /** Per-page image boxes as normalized page fractions (top-left origin); parsed once, cached. */
     private val imageRects = ConcurrentHashMap<Int, List<RectF>>()
 
-    /** PDF hyperlinks are read straight from the framework [PdfRenderer] (pdfium), which only exposes
-     *  link annotations on Android 15+ (API 35). Below that the feature is **disabled**: there is no
-     *  PdfBox fallback, because the short-lived per-parse [PDDocument] reload it would need re-parses
-     *  the whole file on every page settle and drained battery (see svs_doc, "Post-mortem 2"). */
+    /**
+     * PDF link support, in full: both kinds of link a PDF carries — external web/mailto URIs and
+     * internal goto jumps — are read straight from the framework [PdfRenderer] (pdfium) and become
+     * tappable. [PdfRenderer] only exposes link annotations on **Android 15+ (API 35)**, so that is
+     * the entire support range: on every older version both kinds are inert, by design. There is no
+     * PdfBox fallback, because the short-lived per-parse [PDDocument] reload it would need re-parses
+     * the whole file on every page settle and drained battery (see svs_doc, "Post-mortem 2"). Page
+     * rendering, annotation and the document outline ([PdfOutline], read with PdfBox separately) are
+     * unaffected by this gate and work on all supported Android versions.
+     */
     private val linksSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
 
     /** Immutable snapshot of one page's parsed links (page fractions, top-left origin). */

@@ -14,15 +14,23 @@ import java.io.File
  * document cache is, since a scene has no cheap byte size. Image files are immutable temp files, so
  * the path alone is a sound key.
  *
- * Whatever the reader could not draw is logged once per file. The infinite canvas skips an
- * unsupported construct rather than falling back to a raster, so the log line is the only way a
- * missing drop shadow ever gets explained.
+ * Whatever the reader could not draw is logged once per file and reported to [onUnsupported], so
+ * the host can name the gap in the interface rather than only in logcat: the infinite canvas skips
+ * an unsupported construct rather than falling back to a raster, and a missing drop shadow should
+ * be explained, not just visible.
  */
 object VectorScenes {
 
     private val cache = LruCache<String, VectorScene>(4)
     private val reported = HashSet<String>()
     private val glyphs = AndroidGlyphOutliner()
+
+    /**
+     * Told once per parsed file whose scene draws only partially: [skipped] names the constructs
+     * left out, [empty] means the pipeline could draw nothing at all. Called off the main thread
+     * (parsing happens on the decode worker); the host hops if it needs to.
+     */
+    var onUnsupported: ((file: File, skipped: Set<String>, empty: Boolean) -> Unit)? = null
 
     /** The parsed scene for [file], or null when it is not a vector or will not read. */
     @Synchronized
@@ -38,16 +46,19 @@ object VectorScenes {
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
         val scene = SvgReader.parse(bytes, glyphs)
         cache.put(path, scene)
-        report(path, scene)
+        report(file, scene)
         return scene
     }
 
-    private fun report(path: String, scene: VectorScene) {
-        if (!reported.add(path)) return
+    private fun report(file: File, scene: VectorScene) {
+        if (!reported.add(file.path)) return
         if (scene.skipped.isNotEmpty()) {
-            Log.w(TAG, "svg drawn without ${scene.skipped.joinToString(", ")}: $path")
+            Log.w(TAG, "svg drawn without ${scene.skipped.joinToString(", ")}: $file")
         }
-        if (scene.isEmpty) Log.w(TAG, "svg has nothing this pipeline can draw: $path")
+        if (scene.isEmpty) Log.w(TAG, "svg has nothing this pipeline can draw: $file")
+        if (scene.skipped.isNotEmpty() || scene.isEmpty) {
+            onUnsupported?.invoke(file, scene.skipped, scene.isEmpty)
+        }
     }
 
     /** A ceiling on what is worth pulling through a DOM parser, which costs several times the file. */

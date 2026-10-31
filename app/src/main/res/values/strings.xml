@@ -355,6 +355,11 @@
     <string name="err_save_image">Could not save the image.</string>
     <string name="err_save_images">Could not save the images.</string>
     <string name="err_read_image">Could not read the image.</string>
+    <string name="err_svg_malformed">This SVG file contains invalid XML: %1$s</string>
+    <string name="err_svg_not_svg">That file is XML, but not SVG markup (%1$s).</string>
+    <string name="err_svg_unsupported">This SVG can’t be rendered on this device.</string>
+    <string name="err_svg_empty">This SVG contains nothing this canvas can draw.</string>
+    <string name="svg_drawn_without">SVG placed, but drawn without: %1$s</string>
     <string name="err_read_file">Could not read the file.</string>
     <string name="err_open_second">Could not open the second note.</string>
     <string name="share_named">Share %1$s</string>
@@ -432,6 +437,8 @@
     <string name="clear_selection">Clear selection</string>
     <string name="save_as">Save as</string>
     <string name="no_contents">— no table of contents —</string>
+    <string name="toc_expand">Expand section</string>
+    <string name="toc_collapse">Collapse section</string>
     <string name="add_bookmark">Add bookmark</string>
     <string name="no_bookmarks">— no bookmarks —</string>
     <string name="add">Add</string>

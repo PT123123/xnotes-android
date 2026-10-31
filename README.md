@@ -46,6 +46,8 @@
 - **Paged notes and an infinite canvas**: work in real pages when you want structure, or spread out on a canvas that never runs out of room.
 - **Pressure-sensitive ink**: a custom stroke engine turns raw stylus samples into a smooth, variable-width ribbon that swells and tapers with pen pressure, so handwriting and sketches feel natural instead of like a flat marker.
 - **Vector PDF, in and out**: drop in a PDF as a page background to annotate, then export your notes back to PDF as true vector: ink and text stay crisp at any zoom instead of being flattened to pixels.
+- **PDF navigation**: an imported PDF's built-in table of contents shows up in the side panel's Contents tab — sections fold open and closed, and tapping an entry jumps to its page.
+- **PDF links need Android 15 or newer**: tapping web/mailto links and internal jumps inside an imported PDF works on Android 15 (API 35) and above only. On older Android versions the feature is inert — pages render and annotate exactly as before, but the links inside the PDF are not tappable; there is deliberately no fallback, because re-parsing the file per page drained battery for no visible gain.
 - **Razor-sharp deep zoom**: a background renderer redraws a high-resolution viewport off the main thread, so you can zoom far in and the ink stays sharp rather than turning blocky.
 - **Real highlighter blending**: highlighters are composited live every frame with a true multiply blend, so overlapping strokes deepen like real ink instead of painting over one another.
 - **Neon pen**: a glowing pen with a bright white core and saturated, luminous edges for accents that pop off the page.

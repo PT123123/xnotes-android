@@ -585,6 +585,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 settings = settings.rememberColor(color)
                 it.recentColors = recentColors
             }
+            // The canvas has no snackbar of its own; its notices (SVG import diagnostics, a vector
+            // that draws only partially) surface through this editor's message channel.
+            it.onNotice = { notice -> message = notice }
         }
 
     /** Take on a swatch the canvas recoloured, so both bars show it and the next save keeps it. */
@@ -1521,7 +1524,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val size = file?.let { imageCodec.probeFile(it.path) }
         if (file == null || size == null || size.width <= 0 || size.height <= 0) {
             file?.delete()
-            message = appContext.getString(R.string.err_read_image)
+            message = com.xnotes.platform.SvgImport.errorMessage(appContext, bytes)
             return
         }
         val index = (atContent?.let { state.pageIndexAtContent(it) } ?: state.currentPageIndex())
@@ -1562,7 +1565,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val size = file?.let { imageCodec.probeFile(it.path) }
         if (file == null || size == null || size.width <= 0 || size.height <= 0) {
             file?.delete()
-            message = appContext.getString(R.string.err_read_image)
+            message = com.xnotes.platform.SvgImport.errorMessage(appContext, bytes)
             return
         }
         refreshStickers()

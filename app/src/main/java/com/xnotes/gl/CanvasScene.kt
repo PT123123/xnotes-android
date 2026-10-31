@@ -143,6 +143,17 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     private var glowShader: GlowShader? = null
     private val glowTarget = GlowTarget()
 
+    /**
+     * Why the scene's shaders could not be built under the newest context, or null when they did.
+     *
+     * A rebuild happens exactly when every old GL object died, so a failure here means the canvas
+     * draws nothing — geometry, wet ink and image textures are all re-uploaded through these
+     * programs. The renderer folds this into its own [GlRenderer.failure] so the host is told,
+     * rather than being left to wonder about a blank canvas after an app switch.
+     */
+    override var contextError: String? = null
+        private set
+
     /** Textures for placed images, decoded at the size the current zoom needs. */
     val textures = TextureCache()
 
@@ -256,7 +267,9 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             imageShader = ImageShader(contextGen)
             minimapShader = MinimapShader(contextGen)
             glowShader = GlowShader(contextGen)
+            contextError = null
         } catch (e: GlShaderException) {
+            contextError = e.message
             Log.e(TAG, "ink shaders unavailable", e)
         }
         textures.onContextCreated(contextGen)

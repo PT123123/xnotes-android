@@ -9,6 +9,7 @@ Highlights:
 * Real highlighter blending: highlighters are composited live every frame with a true multiply blend, so overlapping strokes deepen like real ink instead of painting over one another.
 * Neon pen: a glowing pen with a bright white core and saturated, luminous edges for accents that pop off the page.
 * Smart PDF dark mode: invert a PDF page for comfortable night reading while leaving embedded photos and images untouched.
+* PDF links on Android 15+: tapping web/mailto links and internal jumps inside an imported PDF works on Android 15 (API 35) and above; on older versions links inside a PDF are not tappable, though pages render and annotate as usual. An imported PDF's built-in table of contents opens in the side panel on every version.
 * Nothing is ever flattened: every stroke is stored as editable vector data in the open .xnote format, so you can re-select, move, restyle or erase any mark at any time.
 * Stylus-aware by design: pen and finger are handled separately, so you can pan with a finger while you draw with the pen; on devices without a stylus, finger drawing turns on automatically.
 * Private and open: open source, no accounts, no telemetry, no network access at all. Files go through Android's Storage Access Framework, so the app needs no broad storage permission either.

@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
@@ -446,21 +448,48 @@ private fun ContentsTab(editor: Editor) {
         EmptyHint(stringResource(R.string.no_contents))
         return
     }
+    // Source indices of the sections the user collapsed. Reset with the outline, so a document
+    // swap never carries a stale collapse into a different book's tree.
+    val collapsed = remember(version) { mutableStateListOf<Int>() }
+    // Recomputed in composition (not remembered) so a toggle re-folds the tree immediately.
+    val rows = TocTree.visible(entries, collapsed)
     LazyColumn(Modifier.fillMaxSize()) {
-        itemsIndexed(entries) { _, e ->
+        itemsIndexed(rows, key = { _, row -> row.index }) { _, row ->
+            val e = row.entry
             val hasTarget = e.destPage >= 0
             Row(
                 Modifier
                     .fillMaxWidth()
                     .then(if (hasTarget) Modifier.clickable { editor.goToTocEntry(e) } else Modifier)
                     .padding(
-                        start = (10 + e.level.coerceAtMost(6) * 12).dp,
+                        start = (4 + e.level.coerceAtMost(6) * 12).dp,
                         end = 10.dp,
-                        top = 6.dp,
-                        bottom = 6.dp,
+                        top = 2.dp,
+                        bottom = 2.dp,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (row.hasChildren) {
+                    IconButton(
+                        onClick = {
+                            if (row.expanded) collapsed.add(row.index) else collapsed.remove(row.index)
+                        },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            XnotesIcons.chevronDown,
+                            contentDescription = stringResource(
+                                if (row.expanded) R.string.toc_collapse else R.string.toc_expand,
+                            ),
+                            tint = palette.textDim.toComposeColor(),
+                            modifier = Modifier
+                                .size(14.dp)
+                                .rotate(if (row.expanded) 0f else -90f),
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(28.dp))
+                }
                 Text(
                     e.title,
                     color = (if (hasTarget) palette.text else palette.textDim).toComposeColor(),

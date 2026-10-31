@@ -49,6 +49,14 @@ interface GlScene {
      */
     fun onContextCreated(contextGen: Int)
 
+    /**
+     * Why this scene could not rebuild under the newest context, or null when it did. Read by
+     * [GlRenderer] right after [onContextCreated] and folded into its `failure`, so a scene that
+     * lost its shaders reports through the same channel as everything else instead of leaving a
+     * blank canvas the host was never told about.
+     */
+    val contextError: String? get() = null
+
     /** Draw the scene for [frame]. Runs on the GL thread with the framebuffer already cleared. */
     fun drawContent(frame: FrameState)
 
@@ -173,6 +181,9 @@ class GlRenderer : GLSurfaceView.Renderer {
         selfCheck = checked.summary
         if (!checked.ok) failure = listOfNotNull(failure, checked.summary).joinToString("; ")
         scene?.onContextCreated(contextGen)
+        // The scene rebuilding is what puts ink, images and every other GPU-resident thing back on
+        // screen, so its failure is a failure of the rebuild as a whole and reports like one.
+        scene?.contextError?.let { failure = listOfNotNull(failure, it).joinToString("; ") }
         onContextReady?.invoke(contextGen)
     }
 

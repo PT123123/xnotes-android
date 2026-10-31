@@ -157,6 +157,13 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     /** Fired after any edit that makes the document dirty, so the host can schedule an autosave. */
     var onContentChanged: (() -> Unit)? = null
 
+    /**
+     * A user-facing message the host surfaces in its snackbar: an SVG that would not import, or one
+     * that placed but draws without parts of itself. May fire off the main thread (the vector parse
+     * runs on the decode worker); snapshot state makes the hop the host's concern, not ours.
+     */
+    var onNotice: ((String) -> Unit)? = null
+
     /** Whether the minimap is shown. */
     var minimapVisible by mutableStateOf(true)
         private set
@@ -213,6 +220,15 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
 
     /** Where inserted images are written; supplied by the host so both editors share one dir. */
     var imageDir: java.io.File? = null
+
+    init {
+        // A vector that parses but draws only partially gets named in the interface, not just in
+        // logcat; once per file (the callback is deduped in [VectorScenes]) so panning an SVG full
+        // of unsupported filters does not nag on every zoom level.
+        com.xnotes.platform.VectorScenes.onUnsupported = { _, skipped, empty ->
+            onNotice?.invoke(com.xnotes.platform.SvgImport.partialMessage(appContext, skipped, empty))
+        }
+    }
 
     /**
      * Keeps the renderer in step with the model. Every mutation goes through [InfiniteDocument],
@@ -1088,6 +1104,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val size = file?.let { imageCodec.probeFile(it.path) }
         if (file == null || size == null || size.width <= 0 || size.height <= 0) {
             file?.delete()
+            // Specific when the bytes are SVG markup, generic otherwise (see [SvgImport]).
+            onNotice?.invoke(com.xnotes.platform.SvgImport.errorMessage(appContext, bytes))
             return false
         }
         // Land it at a comfortable size for the current view rather than at its pixel size, which

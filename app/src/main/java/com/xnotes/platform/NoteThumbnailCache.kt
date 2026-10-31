@@ -6,9 +6,10 @@ import com.xnotes.core.util.ThumbnailCacheFiles
 import java.io.File
 import java.io.FileOutputStream
 
-// Notes and canvases share a bounded disk cache, invalidated by content or the rendered theme.
-class NoteThumbnailCache(dir: File, maxFiles: Int = 256) {
-    private val files = ThumbnailCacheFiles(dir, FORMAT, maxFiles)
+// Notes and canvases share a bounded disk cache, invalidated by content or the rendered theme:
+// at most 256 files and at most 32 MB of PNGs, the oldest-rendered evicted first.
+class NoteThumbnailCache(dir: File, maxFiles: Int = 256, maxBytes: Long = 32L * 1024 * 1024) {
+    private val files = ThumbnailCacheFiles(dir, FORMAT, maxFiles, maxBytes)
 
     fun useTheme(theme: String): Long = files.useTheme(theme)
 

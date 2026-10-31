@@ -16,17 +16,35 @@ class ViewStateStore(private val store: JsonStore) {
 
     private val views: MutableMap<String, View> = load()
 
+    /**
+     * Read every record, dropping and **quarantining** the ones that will not serve as a view: a
+     * non-object entry, a zoom that is not a positive finite number, or a scroll that is not
+     * finite. The file is rewritten without the bad records on the spot, so they can neither
+     * resurface on the next launch nor leak a NaN/negative zoom into the restore path — the notes
+     * they belonged to simply reopen at their default view.
+     */
     private fun load(): MutableMap<String, View> {
         val out = HashMap<String, View>()
         val o = store.read()
+        val bad = ArrayList<String>()
         for (key in o.keys()) {
-            val e = o.optJSONObject(key) ?: continue
-            out[key] = View(
-                e.optDouble("zoom", 0.0),
-                e.optDouble("scrollX", 0.0),
-                e.optDouble("scrollY", 0.0),
-                ViewOverridesJson.read(e),
-            )
+            val e = o.optJSONObject(key)
+            if (e == null) {
+                bad.add(key)
+                continue
+            }
+            val zoom = e.optDouble("zoom", 0.0)
+            val scrollX = e.optDouble("scrollX", 0.0)
+            val scrollY = e.optDouble("scrollY", 0.0)
+            if (!zoom.isFinite() || zoom <= 0.0 || !scrollX.isFinite() || !scrollY.isFinite()) {
+                bad.add(key)
+                continue
+            }
+            out[key] = View(zoom, scrollX, scrollY, ViewOverridesJson.read(e))
+        }
+        if (bad.isNotEmpty()) {
+            for (key in bad) o.remove(key)
+            store.write(o)
         }
         return out
     }

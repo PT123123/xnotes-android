@@ -21,7 +21,7 @@ import java.io.FileOutputStream
  */
 class CanvasSessionStore(private val dir: File, private val codec: CanvasCodec, private val imageDir: File) {
 
-    private val docFile = File(dir, "canvas.xcanvas")
+    private val docFile = File(dir, DOC_FILE_NAME)
     private val meta = JsonStore(File(dir, "canvas-session.json"))
 
     /** Whether a canvas session exists, so the host knows which editor to restore into. */
@@ -46,21 +46,48 @@ class CanvasSessionStore(private val dir: File, private val codec: CanvasCodec, 
         }
     }
 
-    /** The stored canvas, or null when there is none or it will not read. */
-    fun load(): InfiniteDocument? = runCatching {
+    /**
+     * The stored canvas, or null when there is none or it will not read.
+     *
+     * A bundle whose manifest will not parse is **quarantined**, not left in place: it is renamed
+     * to `canvas.xcanvas.corrupt` (kept for diagnosis, replacing any earlier quarantine) and the
+     * sidecar record is forgotten, so the bad record can never shadow a later save or fail every
+     * future launch. The host then opens a fresh canvas, which sits at its default viewport.
+     */
+    fun load(): InfiniteDocument? {
         if (!docFile.exists()) return null
-        val document = FileInputStream(docFile).use { codec.read(it, imageDir) }
-        val json = meta.read()
-        document.path = json.optString("path", "").ifEmpty { null }
-        document.displayName = json.optString("display_name", "").ifEmpty { null }
-        document.dirty = json.optBoolean("dirty", false)
-        document
-    }.getOrNull()
+        val document = runCatching { FileInputStream(docFile).use { codec.read(it, imageDir) } }.getOrNull()
+        if (document == null) {
+            quarantine()
+            return null
+        }
+        return runCatching {
+            val json = meta.read()
+            document.path = json.optString("path", "").ifEmpty { null }
+            document.displayName = json.optString("display_name", "").ifEmpty { null }
+            document.dirty = json.optBoolean("dirty", false)
+            document
+        }.getOrNull()
+    }
+
+    /** Move a bundle that will not read out of the way and forget the record that pointed at it. */
+    private fun quarantine() {
+        runCatching {
+            val quarantined = File(dir, "$DOC_FILE_NAME.corrupt")
+            quarantined.delete()
+            if (!docFile.renameTo(quarantined)) docFile.delete()
+            meta.write(JSONObject())
+        }
+    }
 
     fun clear() {
         runCatching {
             docFile.delete()
             meta.write(JSONObject())
         }
+    }
+
+    private companion object {
+        const val DOC_FILE_NAME = "canvas.xcanvas"
     }
 }

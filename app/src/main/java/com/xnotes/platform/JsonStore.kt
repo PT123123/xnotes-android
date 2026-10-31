@@ -6,15 +6,33 @@ import java.io.File
 
 /**
  * Reads and atomically writes a single UTF-8 JSON file (PAL §11). Failure
- * tolerant: a missing/corrupt file yields an empty object; a failed write is
- * swallowed (settings are a convenience and must never crash the app).
+ * tolerant: a missing file yields an empty object, a failed write is
+ * swallowed (settings are a convenience and must never crash the app), and a
+ * file that will not parse is quarantined (see [read]).
  */
-class JsonStore(private val file: File) {
+class JsonStore(internal val file: File) {
 
-    fun read(): JSONObject = try {
-        if (file.exists()) JSONObject(file.readText(Charsets.UTF_8)) else JSONObject()
-    } catch (_: Exception) {
-        JSONObject()
+    /**
+     * The file's object, or empty when there is no file or it will not parse.
+     *
+     * A file that exists but does not parse is **quarantined** rather than left in place: it is
+     * renamed beside itself with a `.corrupt` suffix (kept for diagnosis, replacing any earlier
+     * quarantine) so the bad bytes can never be read again, while the next [write] starts clean.
+     * Every record the file held is gone either way — corrupt JSON parses to nothing — so the
+     * rename changes only diagnosability, not behaviour.
+     */
+    fun read(): JSONObject {
+        if (!file.exists()) return JSONObject()
+        return try {
+            JSONObject(file.readText(Charsets.UTF_8))
+        } catch (_: Exception) {
+            runCatching {
+                val quarantined = File(file.parentFile, "${file.name}.corrupt")
+                quarantined.delete()
+                if (!file.renameTo(quarantined)) file.delete()
+            }
+            JSONObject()
+        }
     }
 
     fun write(obj: JSONObject) {

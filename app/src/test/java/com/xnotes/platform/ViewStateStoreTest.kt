@@ -6,7 +6,9 @@ import com.xnotes.canvas.ViewingMode
 import com.xnotes.core.model.Rgba
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -80,5 +82,67 @@ class ViewStateStoreTest {
         ViewStateStore(json).put("auth|doc", 1.0, 0.0, 0.0, ViewOverrides())
         val entry = json.read().getJSONObject("auth|doc")
         assertEquals(setOf("zoom", "scrollX", "scrollY"), entry.keys().asSequence().toSet())
+    }
+
+    // --- corrupt records: quarantined, note reopens at its default view ---
+
+    private fun dirStore(): Pair<File, JsonStore> {
+        val dir = Files.createTempDirectory("xnotes-views").toFile()
+        return dir to JsonStore(File(dir, "view_states.json"))
+    }
+
+    @Test fun negativeZoomRecordIsQuarantinedNotRestored() {
+        val (dir, json) = dirStore()
+        // A half-written record: zoom -3 would restore an upside-down viewport.
+        json.file.writeText("""{"auth|bad": {"zoom": -3, "scrollX": 10, "scrollY": 20}}""")
+        val s = ViewStateStore(json)
+        assertNull(s.get("auth|bad"))
+        // Quarantine rewrites the bad record out of the file, not merely out of memory.
+        assertFalse(JSONObject(json.file.readText()).has("auth|bad"))
+    }
+
+    @Test fun nonNumericZoomRecordIsQuarantined() {
+        val (dir, json) = dirStore()
+        json.file.writeText("""{"auth|bad": {"zoom": "wide", "scrollX": 0, "scrollY": 0}}""")
+        assertNull(ViewStateStore(json).get("auth|bad"))
+        assertFalse(JSONObject(json.file.readText()).has("auth|bad"))
+    }
+
+    @Test fun zeroZoomRecordIsQuarantined() {
+        val (dir, json) = dirStore()
+        json.file.writeText("""{"auth|zero": {"zoom": 0, "scrollX": 0, "scrollY": 0}}""")
+        assertNull(ViewStateStore(json).get("auth|zero"))
+    }
+
+    @Test fun nonObjectRecordIsQuarantined() {
+        val (dir, json) = dirStore()
+        json.file.writeText("""{"auth|flat": [1, 2, 3]}""")
+        assertNull(ViewStateStore(json).get("auth|flat"))
+        assertFalse(JSONObject(json.file.readText()).has("auth|flat"))
+    }
+
+    @Test fun goodRecordsSurviveAQuarantine() {
+        val (dir, json) = dirStore()
+        json.file.writeText(
+            """{"auth|bad": {"zoom": 0}, "auth|good": {"zoom": 2.5, "scrollX": 5, "scrollY": 6}}""",
+        )
+        val s = ViewStateStore(json)
+        assertNull(s.get("auth|bad"))
+        assertEquals(2.5, s.get("auth|good")!!.zoom, 1e-9)
+        val onDisk = JSONObject(json.file.readText())
+        assertTrue(onDisk.has("auth|good"))
+        assertFalse(onDisk.has("auth|bad"))
+    }
+
+    @Test fun corruptWholeFileIsQuarantinedBesideItself() {
+        val (dir, json) = dirStore()
+        json.file.writeText("{this is not json")
+        val s = ViewStateStore(json)
+        assertNull(s.get("auth|any"))
+        assertTrue(File(dir, "view_states.json.corrupt").isFile)
+        assertFalse(json.file.exists())
+        // The next write starts clean and reads back.
+        s.put("auth|a", 1.0, 0.0, 0.0, ViewOverrides())
+        assertEquals(1.0, s.get("auth|a")!!.zoom, 1e-9)
     }
 }

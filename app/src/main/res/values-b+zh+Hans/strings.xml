@@ -345,6 +345,11 @@
     <string name="err_save_image">无法保存图片。</string>
     <string name="err_save_images">无法保存图片。</string>
     <string name="err_read_image">无法读取图片。</string>
+    <string name="err_svg_malformed">此 SVG 文件的 XML 无效：%1$s</string>
+    <string name="err_svg_not_svg">该文件是 XML，但不是 SVG 标记（%1$s）。</string>
+    <string name="err_svg_unsupported">此 SVG 无法在本设备上渲染。</string>
+    <string name="err_svg_empty">此 SVG 不包含本画布可绘制的内容。</string>
+    <string name="svg_drawn_without">SVG 已插入，但无法绘制：%1$s</string>
     <string name="err_read_file">无法读取文件。</string>
     <string name="err_open_second">无法打开第二个笔记。</string>
     <string name="share_named">分享 %1$s</string>
@@ -412,6 +417,8 @@
     <string name="clear_selection">取消选择</string>
     <string name="save_as">另存为</string>
     <string name="no_contents">— 没有目录 —</string>
+    <string name="toc_expand">展开章节</string>
+    <string name="toc_collapse">折叠章节</string>
     <string name="add_bookmark">添加书签</string>
     <string name="no_bookmarks">— 没有书签 —</string>
     <string name="add">添加</string>
