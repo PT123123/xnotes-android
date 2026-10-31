@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import com.xnotes.R
 import com.xnotes.core.pal.FontFace
+import com.xnotes.core.pal.FontSpec
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -21,6 +22,9 @@ import java.util.concurrent.ConcurrentHashMap
  * background cache threads.
  */
 object FontCatalog {
+
+    /** Font bytes plus style bits that are synthesized by Android's text renderer. */
+    internal data class PdfAsset(val bytes: ByteArray, val fakeBold: Boolean, val fakeItalic: Boolean)
 
     /** A bundled family: [face].id is the display name, [slug] the asset folder. */
     class Family(
@@ -116,6 +120,46 @@ object FontCatalog {
                 } ?: fallback()
             }
         }
+    }
+
+    /**
+     * Resolve the closest embeddable font for PDFBox. Generic Android faces are mapped to bundled
+     * families so exported text keeps a stable appearance on other devices; user fonts are embedded
+     * from the same file used by the canvas. Variable families only ship regular/italic instances,
+     * so bold is synthesized in the PDF text rendering mode.
+     */
+    internal fun pdfAsset(font: FontSpec): PdfAsset? {
+        val customFont = custom[font.face.id]
+        if (customFont != null && customFont.file.isFile) {
+            return runCatching { PdfAsset(customFont.file.readBytes(), font.bold, font.italic) }.getOrNull()
+        }
+
+        val family = byId[font.face.id] ?: when (font.face) {
+            FontFace.SANS -> byId["Roboto"]
+            FontFace.SERIF -> byId["Lora"]
+            FontFace.MONO -> byId["Roboto Mono"]
+            FontFace.HAND -> byId["Fira Sans"]
+            else -> null
+        } ?: return null
+
+        val name = if (family.variable) {
+            if (font.italic && family.hasItalic) "italic" else "regular"
+        } else {
+            when {
+                font.bold && font.italic -> "bolditalic"
+                font.bold -> "bold"
+                font.italic -> "italic"
+                else -> "regular"
+            }
+        }
+        val bytes = runCatching { assets?.open("fonts/${family.slug}/$name.ttf")?.use { it.readBytes() } }
+            .getOrNull()
+            ?: return null
+        return PdfAsset(
+            bytes = bytes,
+            fakeBold = font.bold && family.variable,
+            fakeItalic = font.italic && !family.hasItalic,
+        )
     }
 
     // --- user-imported fonts (filesDir/fonts; the file name carries family + mono) ---

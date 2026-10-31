@@ -49,8 +49,8 @@ object PdfImporter {
  * PdfBox, never rasterized — so a 4 MB source no longer balloons into a 100 MB export. Annotations
  * are drawn on top: plain ink, shapes and inserted images become real vector/image objects through
  * [PdfBoxRenderer]; only effect-heavy items (neon glow, the highlighter's multiply blend,
- * translucent ink) and text boxes are rasterized in place — cropped to their own box, drawn at the
- * right z-order, and (for the highlighter) composited with Multiply so they still tint what's below.
+ * translucent ink) and individual unsupported text runs are rasterized in place. Supported text is
+ * embedded as PDF text, including flow-text runs, so it remains selectable and searchable.
  *
  * Fallbacks keep it correct everywhere: a source page with a non-zero `/Rotate` is written as one
  * upright full-page raster (overlay coordinates for rotated pages aren't handled yet), and if PdfBox
@@ -60,8 +60,8 @@ object PdfExporter {
 
     /**
      * How the exporter draws the flow-text layer: [paint] renders a page-local region
-     * and [bounds] gives a page's flow extent (null = no flow there). Flow text exports
-     * as raster, like TextItems, so [paint] only ever receives raster renderers.
+     * and [bounds] gives a page's flow extent (null = no flow there). The paint callback receives
+     * the PDF renderer, which writes laid-out text runs and decorations into the page stream.
      */
     class FlowExport(
         val paint: (Page, Renderer, Rect) -> Unit,
@@ -258,15 +258,12 @@ object PdfExporter {
         }
     }
 
-    /** Draw a page's ruling (behind ink), the flow text (raster), then its items in z-order. */
+    /** Draw a page's ruling (behind ink), flow text, then its items in z-order. */
     private fun paintItems(cs: PDPageContentStream, outDoc: PDDocument, page: Page, ins: PageInsets, ox: Double, oy: Double, s: Double, paintRuling: (Page, Renderer) -> Unit, flow: FlowExport) {
         val renderer = PdfBoxRenderer(cs, outDoc, ox, oy, s)
         val cover = footprintOf(page, ins)
         paintRuling(page, renderer) // page ruling sits behind the ink
-        rasterizeFlow(page, cover, flow)?.let { raster ->
-            renderer.drawItemBitmap(raster.bmp, raster.rect, multiply = false)
-            raster.bmp.recycle()
-        }
+        flow.paint(page, renderer, cover)
         for (item in page.items) {
             if (PdfItemRaster.needsRaster(item)) {
                 val raster = PdfItemRaster.item(item, cover) ?: continue
@@ -283,9 +280,9 @@ object PdfExporter {
         Rect(-ins.left, -ins.top, ins.left + page.width + ins.right, ins.top + page.height + ins.bottom)
 
     /**
-     * A source page with a non-zero rotation: render it (rotation already applied by [PdfSource])
-     * plus its items into one upright bitmap and embed that as a full-page JPEG on a rotation-0 page.
-     * Still vector for everything else; only these rare pages stay rasterized.
+     * A source page with a non-zero rotation: render the rotated background into an upright bitmap,
+     * then append ruling and annotations as normal vector/text content. The imported source itself
+     * is rasterized because overlay coordinates for its rotation are not mapped yet.
      */
     private fun rasterFullPage(outDoc: PDDocument, page: Page, ins: PageInsets, source: PdfSource?, paperColor: (Page) -> Rgba, s: Double, paintRuling: (Page, Renderer) -> Unit, flow: FlowExport) {
         val cover = footprintOf(page, ins)
@@ -308,11 +305,6 @@ object PdfExporter {
                 bg.recycle()
             }
         }
-        val r = AndroidRenderer(canvas)
-        paintRuling(page, r) // ruling behind ink
-        flow.paint(page, r, cover)
-        for (item in page.items) item.paint(r)
-
         val wPts = (cover.w * s).toFloat().coerceAtLeast(1f)
         val hPts = (cover.h * s).toFloat().coerceAtLeast(1f)
         val pdfPage = PDPage(PDRectangle(wPts, hPts))
@@ -322,6 +314,14 @@ object PdfExporter {
             cs.drawImage(img, 0f, 0f, wPts, hPts)
         }
         bmp.recycle()
+        PDPageContentStream(outDoc, pdfPage, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+            paintItems(
+                cs, outDoc, page, ins,
+                ox = -cover.left * s,
+                oy = hPts - cover.top * s,
+                s, paintRuling, flow,
+            )
+        }
     }
 
     /**
@@ -344,12 +344,6 @@ object PdfExporter {
             val p = ((written * 1000) / estTotal).toInt().coerceIn(0, 999)
             if (p != last) { last = p; onPermille(p) }
         }
-    }
-
-    /** Render the page's flow text, cropped to its extent, into a transparent bitmap (like an item). */
-    private fun rasterizeFlow(page: Page, cover: Rect, flow: FlowExport): PdfItemRaster.Raster? {
-        val fb = flow.bounds(page) ?: return null
-        return PdfItemRaster.region(fb, cover, multiply = false) { r, crop -> flow.paint(page, r, crop) }
     }
 
     /**

@@ -1,10 +1,15 @@
 package com.xnotes.platform
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.font.PDFont
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.blend.BlendMode
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import com.tom_roush.pdfbox.util.Matrix
 import com.xnotes.core.geometry.Pt
@@ -17,6 +22,9 @@ import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.RasterSurface
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextFlags
+import java.io.ByteArrayInputStream
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -32,10 +40,10 @@ import com.xnotes.core.pal.BlendMode as PalBlend
  * Rather than push a flipped CTM — which would also mirror placed images and text — this maps every
  * point in software: `user = (ox + x·sx, oy + y·sy)` with `sx = +s, sy = −s, s = 72/dpi`.
  *
- * Only the primitives the *vectorizable* items use are meaningful here (fills, strokes, images).
- * Effect-heavy items (neon glow, highlighter multiply, translucent ink) and text are rasterized by
- * the exporter and handed back as bitmaps via [drawItemBitmap]; the glow/layer/text methods here are
- * inert, so they never silently flatten anything to a crisp-but-wrong vector shape.
+ * Vectorizable primitives (fills, strokes, images, and supported text glyphs) are emitted directly.
+ * Effect-heavy items (neon glow, highlighter multiply, translucent ink) are rasterized by the
+ * exporter and handed back as bitmaps via [drawItemBitmap]. Text glyphs missing from the embedded
+ * font use that same bitmap path locally so they retain Android's fallback-font appearance.
  */
 class PdfBoxRenderer(
     private val cs: PDPageContentStream,
@@ -216,7 +224,151 @@ class PdfBoxRenderer(
     fun drawItemBitmap(bmp: Bitmap, dest: Rect, multiply: Boolean) = placeBitmap(bmp, dest, multiply)
 
     override fun drawText(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags) {
-        // Text boxes are rasterized by the exporter for now. TODO: embed selectable PDF text instead.
+        if (text.isEmpty() || rect.w <= 0.0) return
+        val paint = AndroidText.textPaint(font, color.toArgb())
+        val layout = AndroidText.layout(text, rect.w.toInt().coerceAtLeast(1), paint)
+        for (line in 0 until layout.lineCount) {
+            val start = layout.getLineStart(line)
+            val end = layout.getLineEnd(line)
+            val value = text.substring(start, end).trimEnd('\n', '\r')
+            if (value.isNotEmpty()) {
+                drawTextRun(
+                    value,
+                    rect.left + layout.getLineLeft(line),
+                    rect.top + layout.getLineBaseline(line),
+                    font,
+                    color,
+                )
+            }
+        }
+    }
+
+    /** Draw a pre-laid-out run on its baseline; unsupported glyphs retain the Android raster look. */
+    override fun drawTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) {
+        if (text.isEmpty()) return
+        val asset = FontCatalog.pdfAsset(font)
+        val pdfFont = pdfFont(font, asset)
+        if (canEncode(pdfFont, text)) {
+            drawNativeTextRun(text, x, baseline, font, color, pdfFont, asset)
+            return
+        }
+
+        val paint = AndroidText.textPaint(font, color.toArgb())
+        var cursor = x
+        var offset = 0
+        var runStart = 0
+        var runSupported: Boolean? = null
+        while (offset < text.length) {
+            val codePoint = text.codePointAt(offset)
+            val end = offset + Character.charCount(codePoint)
+            val piece = text.substring(offset, end)
+            val supported = canEncode(pdfFont, piece)
+            if (runSupported != null && runSupported != supported) {
+                val chunk = text.substring(runStart, offset)
+                if (runSupported) drawNativeTextRun(chunk, cursor, baseline, font, color, pdfFont, asset)
+                else drawRasterTextRun(chunk, cursor, baseline, font, color)
+                cursor += paint.measureText(chunk)
+                runStart = offset
+            }
+            runSupported = supported
+            offset = end
+        }
+        val chunk = text.substring(runStart)
+        if (runSupported == true) drawNativeTextRun(chunk, cursor, baseline, font, color, pdfFont, asset)
+        else drawRasterTextRun(chunk, cursor, baseline, font, color)
+    }
+
+    private fun canEncode(font: PDFont, text: String): Boolean = runCatching {
+        font.encode(text)
+        true
+    }.getOrDefault(false)
+
+    private fun drawNativeTextRun(
+        text: String,
+        x: Double,
+        baseline: Double,
+        font: FontSpec,
+        color: Rgba,
+        pdfFont: PDFont,
+        asset: FontCatalog.PdfAsset?,
+    ) {
+        if (text.isEmpty()) return
+        val paint = AndroidText.textPaint(font, color.toArgb())
+        val targetWidth = paint.measureText(text) * abs(sx)
+        val nativeWidth = runCatching { pdfFont.getStringWidth(text) / 1000.0 * font.pointSize }
+            .getOrDefault(targetWidth)
+        val horizontalScale = if (nativeWidth > 0.0) (targetWidth / nativeWidth * 100.0).coerceIn(25.0, 400.0) else 100.0
+        cs.saveGraphicsState()
+        try {
+            cs.setGraphicsStateParameters(alphaState(color.a / 255.0, null))
+            cs.beginText()
+            cs.setFont(pdfFont, font.pointSize.toFloat().coerceAtLeast(0.1f))
+            cs.setNonStrokingColor(color.r / 255f, color.g / 255f, color.b / 255f)
+            if (asset?.fakeBold == true) {
+                cs.setStrokingColor(color.r / 255f, color.g / 255f, color.b / 255f)
+                cs.setLineWidth((font.pointSize / 36.0).toFloat().coerceAtLeast(0.15f))
+                cs.setRenderingMode(RenderingMode.FILL_STROKE)
+            } else {
+                cs.setRenderingMode(RenderingMode.FILL)
+            }
+            cs.setHorizontalScaling(horizontalScale.toFloat())
+            val tx = ux(x)
+            val ty = uy(baseline)
+            if (asset?.fakeItalic == true) {
+                cs.setTextMatrix(Matrix(1f, 0f, 0.25f, 1f, tx, ty))
+            } else {
+                cs.setTextMatrix(Matrix.getTranslateInstance(tx, ty))
+            }
+            cs.showText(text)
+            cs.endText()
+        } finally {
+            cs.restoreGraphicsState()
+        }
+    }
+
+    private fun pdfFont(spec: FontSpec, asset: FontCatalog.PdfAsset?): PDFont {
+        val key = "${spec.face.id}/${spec.bold}/${spec.italic}"
+        synchronized(FONTS) {
+            val fonts = FONTS.getOrPut(doc) { HashMap() }
+            fonts[key]?.get()?.let { return it }
+            val loaded = asset?.let {
+                runCatching { PDType0Font.load(doc, ByteArrayInputStream(it.bytes), true) }.getOrNull()
+            } ?: standardFont(spec)
+            fonts[key] = WeakReference(loaded)
+            return loaded
+        }
+    }
+
+    private fun standardFont(spec: FontSpec): PDFont = when (spec.face) {
+        com.xnotes.core.pal.FontFace.SERIF -> when {
+            spec.bold && spec.italic -> PDType1Font.TIMES_BOLD_ITALIC
+            spec.bold -> PDType1Font.TIMES_BOLD
+            spec.italic -> PDType1Font.TIMES_ITALIC
+            else -> PDType1Font.TIMES_ROMAN
+        }
+        com.xnotes.core.pal.FontFace.MONO -> when {
+            spec.bold && spec.italic -> PDType1Font.COURIER_BOLD_OBLIQUE
+            spec.bold -> PDType1Font.COURIER_BOLD
+            spec.italic -> PDType1Font.COURIER_OBLIQUE
+            else -> PDType1Font.COURIER
+        }
+        else -> when {
+            spec.bold && spec.italic -> PDType1Font.HELVETICA_BOLD_OBLIQUE
+            spec.bold -> PDType1Font.HELVETICA_BOLD
+            spec.italic -> PDType1Font.HELVETICA_OBLIQUE
+            else -> PDType1Font.HELVETICA
+        }
+    }
+
+    private fun drawRasterTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) {
+        val paint = AndroidText.textPaint(font, color.toArgb())
+        val fm = paint.fontMetrics
+        val w = kotlin.math.ceil(paint.measureText(text) + 2f).toInt().coerceAtLeast(1)
+        val h = kotlin.math.ceil(fm.descent - fm.ascent + 2f).toInt().coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).drawText(text, 1f, 1f - fm.ascent, paint)
+        placeBitmap(bmp, Rect(x, baseline + fm.ascent, w.toDouble(), h.toDouble()), multiply = false)
+        bmp.recycle()
     }
 
     private fun placeBitmap(bmp: Bitmap, dest: Rect, multiply: Boolean) {
@@ -294,6 +446,7 @@ class PdfBoxRenderer(
     }
 
     companion object {
+        private val FONTS = WeakHashMap<PDDocument, MutableMap<String, WeakReference<PDFont>>>()
         /** Long-edge cap (px) for an exported image XObject: keeps detail without ballooning the PDF. */
         private const val EXPORT_CAP_PX = 4096
 

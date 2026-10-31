@@ -40,7 +40,9 @@ internal object PdfItemRaster {
         is ShapeItem -> item.neon ||
             item.strokeRgba.a < 255 ||
             (item.fillRgba?.let { it.a < 255 } ?: false)
-        is TextItem -> true
+        // Text is emitted as PDF text by PdfBoxRenderer; it rasterizes only a run whose font lacks
+        // one or more glyphs, so Chinese/emoji fallback still keeps the Android-rendered appearance.
+        is TextItem -> false
         else -> false // ImageItem is embedded as an image XObject by the renderer's drawRaster
     }
 
