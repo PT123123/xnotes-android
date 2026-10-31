@@ -39,16 +39,25 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
 
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<String>?, sortOrder: String?): Cursor {
         val cursor = MatrixCursor(projection ?: DEFAULT_DOCUMENT_PROJECTION)
-        fileFor(parentDocumentId).listFiles()?.forEach { child -> includeFile(cursor, docIdFor(child), child) }
+        fileFor(parentDocumentId).listFiles()?.forEach { child ->
+            val id = docIdFor(child)
+            // A symlink can be listed by File.listFiles(), but it must not expose a target outside
+            // this provider's root through the metadata row either.
+            val safeChild = runCatching { fileFor(id) }.getOrNull() ?: return@forEach
+            includeFile(cursor, id, safeChild)
+        }
         return cursor
     }
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
-        documentId == parentDocumentId || documentId.startsWith("$parentDocumentId/")
+        isValidDocumentId(parentDocumentId) && isValidDocumentId(documentId) &&
+            (documentId == parentDocumentId || documentId.startsWith("$parentDocumentId/"))
 
     // Ids are paths, so the chain from [parentDocumentId] down to the child is just its successive prefixes.
     override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
         val top = parentDocumentId ?: ROOT_DOC_ID
+        fileFor(top)
+        fileFor(childDocumentId)
         val ids = com.xnotes.core.util.DocKeys.chain(top, childDocumentId)
             ?: throw FileNotFoundException("$childDocumentId is not under $top")
         return DocumentsContract.Path(if (parentDocumentId == null) ROOT_DOC_ID else null, ids)
@@ -62,7 +71,7 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
         val parent = fileFor(parentDocumentId)
         if (!parent.exists()) parent.mkdirs()
-        val target = freeChild(parent, displayName)
+        val target = freeChild(parent, safeDisplayName(displayName))
         val ok = if (mimeType == Document.MIME_TYPE_DIR) target.mkdir()
         else runCatching { target.createNewFile() }.getOrDefault(false)
         if (!ok) throw FileNotFoundException("Couldn't create $displayName under $parentDocumentId")
@@ -70,12 +79,14 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) {
+        requireNotRoot(documentId)
         if (!fileFor(documentId).deleteRecursively()) throw FileNotFoundException("Couldn't delete $documentId")
     }
 
     override fun renameDocument(documentId: String, displayName: String): String {
+        requireNotRoot(documentId)
         val file = fileFor(documentId)
-        val target = File(file.parentFile, displayName)
+        val target = File(file.parentFile, safeDisplayName(displayName))
         if (target.exists()) throw FileNotFoundException("$displayName already exists")
         if (!file.renameTo(target)) throw FileNotFoundException("Couldn't rename $documentId")
         return docIdFor(target)
@@ -84,6 +95,7 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
     // Native copy keeps the source's name and recurses into subfolders; it throws on a name clash so
     // the caller (Editor.copyDocumentInto) can fall through to making a renamed duplicate instead.
     override fun copyDocument(sourceDocumentId: String, targetParentDocumentId: String): String {
+        requireNotRoot(sourceDocumentId)
         val source = fileFor(sourceDocumentId)
         val dest = File(fileFor(targetParentDocumentId), source.name)
         if (dest.exists()) throw FileNotFoundException("${source.name} already exists")
@@ -92,6 +104,7 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
     }
 
     override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String {
+        requireNotRoot(sourceDocumentId)
         val source = fileFor(sourceDocumentId)
         val dest = File(fileFor(targetParentDocumentId), source.name)
         if (dest.exists()) throw FileNotFoundException("${source.name} already exists")
@@ -99,8 +112,37 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
         return docIdFor(dest)
     }
 
-    private fun fileFor(documentId: String): File =
-        if (documentId == ROOT_DOC_ID) baseDir else File(baseDir, documentId.removePrefix("$ROOT_DOC_ID/"))
+    private fun fileFor(documentId: String): File {
+        val root = baseDir.canonicalFile
+        if (documentId == ROOT_DOC_ID) return root
+        if (!documentId.startsWith("$ROOT_DOC_ID/")) throw FileNotFoundException("Invalid document id")
+        val relative = documentId.removePrefix("$ROOT_DOC_ID/")
+        val segments = relative.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) {
+            throw FileNotFoundException("Invalid document id")
+        }
+        val target = File(root, relative).canonicalFile
+        if (!target.path.startsWith(root.path + File.separator)) {
+            throw FileNotFoundException("Document is outside the app storage root")
+        }
+        return target
+    }
+
+    private fun safeDisplayName(displayName: String): String {
+        if (displayName.isBlank() || displayName == "." || displayName == ".." ||
+            displayName.contains('/') || '\u0000' in displayName
+        ) {
+            throw FileNotFoundException("Invalid document name")
+        }
+        return displayName
+    }
+
+    private fun requireNotRoot(documentId: String) {
+        if (documentId == ROOT_DOC_ID) throw FileNotFoundException("The app storage root cannot be changed")
+    }
+
+    private fun isValidDocumentId(documentId: String): Boolean =
+        runCatching { fileFor(documentId) }.isSuccess
 
     private fun docIdFor(file: File): String {
         if (file == baseDir) return ROOT_DOC_ID
