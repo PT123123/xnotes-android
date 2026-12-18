@@ -127,6 +127,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.pdfbox.android)
     implementation(libs.androidsvg)
+    implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)

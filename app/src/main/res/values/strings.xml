@@ -788,4 +788,22 @@
     <string name="material_style_clean_description">Colourful accents with untinted neutral backgrounds.</string>
     <string name="material_style_muted_description">Subtle colour with neutral surfaces.</string>
     <string name="material_style_grayscale_description">No colour tint. Your chosen colour is kept for other styles.</string>
+    <string name="pref_handwriting_search">Handwriting search</string>
+    <string name="handwriting_enable">Index handwriting in local notes</string>
+    <string name="handwriting_privacy_info">Recognition runs on this device. Note contents are not uploaded. Search covers notes in folders you have granted to Xnotes.</string>
+    <string name="handwriting_language">Recognition language</string>
+    <string name="handwriting_chinese">Simplified Chinese</string>
+    <string name="handwriting_english">English</string>
+    <string name="handwriting_storage_info">The first use downloads the selected language model (about 20 MB per language). The index is stored privately on this device and can be rebuilt from the .xnote file.</string>
+    <string name="handwriting_confidence_info">Results with multiple recognition candidates are marked low confidence.</string>
+    <string name="handwriting_model_missing">Language model is not downloaded</string>
+    <string name="handwriting_model_ready">Language model is ready</string>
+    <string name="handwriting_downloading">Downloading language model…</string>
+    <string name="handwriting_download_failed">Could not download model. Check your connection and try again.</string>
+    <string name="handwriting_download_model">Download model</string>
+    <string name="handwriting_downloaded">Downloaded</string>
+    <string name="handwriting_search_hit">Page %1$d · %2$s %3$s</string>
+    <string name="handwriting_low_confidence">· Low confidence</string>
+    <string name="handwriting_retry_page">Re-recognize this page</string>
+    <string name="handwriting_disable_page">Disable recognition for this page</string>
 </resources>

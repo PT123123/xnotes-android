@@ -42,6 +42,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -84,6 +86,9 @@ import com.xnotes.ui.theme.ColorMath
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val accentPresets = listOf(
     Rgba(0, 230, 118), Rgba(255, 138, 30), Rgba(255, 77, 77), Rgba(255, 210, 30),
@@ -125,6 +130,8 @@ fun PreferencesPane(
 ) {
     val palette = LocalPalette.current
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var prefs by remember { mutableStateOf(editor.preferences) }
     fun update(p: Preferences) {
         prefs = p
@@ -136,9 +143,15 @@ fun PreferencesPane(
         editor.applyHomePreferences(p)
     }
     var namingColor by remember { mutableStateOf<Rgba?>(null) }
+    var modelReady by remember { mutableStateOf(false) }
+    var modelBusy by remember { mutableStateOf(false) }
+    var modelError by remember { mutableStateOf(false) }
     namingColor?.let { c -> ColorNameDialog(editor, c) { namingColor = null } }
     // Follow out-of-pane preference changes too (the .scm import round-trips a picker).
     LaunchedEffect(editor.prefsVersion) { prefs = editor.preferences }
+    LaunchedEffect(prefs.handwritingLanguage, editor.prefsVersion) {
+        modelReady = withContext(Dispatchers.IO) { editor.handwritingModelDownloaded(prefs.handwritingLanguage) }
+    }
 
     val scrollState = rememberScrollState()
     // Which bar the toolbar section is arranging. The two are separate layouts, so the drag state
@@ -264,6 +277,37 @@ fun PreferencesPane(
                 }
             }
             CheckRow(stringResource(R.string.pref_start_fullscreen), editor.fullscreen) { editor.setFullscreenPref(it) }
+
+            HorizontalDivider(color = palette.border.toComposeColor())
+            SectionTitle(stringResource(R.string.pref_handwriting_search))
+            CheckRow(stringResource(R.string.handwriting_enable), prefs.handwritingSearchEnabled) {
+                updateHome(prefs.copy(handwritingSearchEnabled = it))
+            }
+            Text(stringResource(R.string.handwriting_privacy_info), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+            FieldLabel(stringResource(R.string.handwriting_language))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip(stringResource(R.string.handwriting_chinese), prefs.handwritingLanguage == "zh") {
+                    updateHome(prefs.copy(handwritingLanguage = "zh"))
+                }
+                Chip(stringResource(R.string.handwriting_english), prefs.handwritingLanguage == "en") {
+                    updateHome(prefs.copy(handwritingLanguage = "en"))
+                }
+            }
+            Text(stringResource(R.string.handwriting_storage_info), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+            Text(stringResource(R.string.handwriting_confidence_info), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when { modelBusy -> stringResource(R.string.handwriting_downloading); modelError -> stringResource(R.string.handwriting_download_failed); modelReady -> stringResource(R.string.handwriting_model_ready); else -> stringResource(R.string.handwriting_model_missing) },
+                    color = palette.textDim.toComposeColor(), fontSize = 12.sp, modifier = Modifier.weight(1f),
+                )
+                TextButton(enabled = !modelBusy && !modelReady, onClick = {
+                    modelBusy = true; modelError = false
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { runCatching { editor.downloadHandwritingModel(prefs.handwritingLanguage) } }
+                        modelBusy = false; modelReady = result.isSuccess; modelError = result.isFailure
+                    }
+                }) { Text(stringResource(if (modelReady) R.string.handwriting_downloaded else R.string.handwriting_download_model)) }
+            }
 
             HorizontalDivider(color = palette.border.toComposeColor())
             SectionTitle(stringResource(R.string.pref_input))

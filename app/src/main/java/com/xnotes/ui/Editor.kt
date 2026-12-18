@@ -137,6 +137,11 @@ data class BrowseEntry(
     val created: Long = 0,
     val parentDocId: String = "",
     val color: Rgba? = null,
+    val handwritingText: String? = null,
+    val handwritingPage: Int? = null,
+    val handwritingX: Double? = null,
+    val handwritingY: Double? = null,
+    val handwritingLowConfidence: Boolean = false,
 )
 
 /** Every note and canvas under a folder, and the names of the folders they sit in, by document id. */
@@ -195,6 +200,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      *  on it and any View made from it misses the activity's theme. */
     private val viewContext = context
     private val settingsRepo = SettingsRepository(context)
+    private val handwritingIndex = com.xnotes.platform.HandwritingIndex(context)
 
     /** Read and written through the process-wide [LiveSettings] so both split panes share one copy. */
     private var settings: Settings
@@ -1847,6 +1853,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /** Apply edited preferences live and persist (used by the Preferences dialog). */
     fun applyPreferences(p: Preferences) {
         val marginChanged = p.sideMargin != settings.prefs.sideMargin
+        if (settings.prefs.handwritingSearchEnabled && !p.handwritingSearchEnabled) handwritingIndex.clearIndex()
         settings = settings.copy(prefs = p)
         for (editor in listOfNotNull(this, sibling)) {
             editor.fullscreen = p.startFullscreen ?: !editor.deviceHasDisplayCutout
@@ -1865,9 +1872,31 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     /** Apply preferences only the home screen reads, without the canvas refresh [applyPreferences] does. */
     fun applyHomePreferences(p: Preferences) {
+        if (settings.prefs.handwritingSearchEnabled && !p.handwritingSearchEnabled) handwritingIndex.clearIndex()
         settings = settings.copy(prefs = p)
         saveSettingsSoon()
         prefsVersion++
+    }
+
+    fun handwritingModelDownloaded(language: String = preferences.handwritingLanguage): Boolean =
+        handwritingIndex.isDownloaded(language)
+
+    fun downloadHandwritingModel(language: String = preferences.handwritingLanguage) = handwritingIndex.download(language)
+
+    /** Rebuild just one page's local recognition record from the unchanged .xnote vector data. */
+    fun retryHandwritingPage(entry: BrowseEntry) {
+        val pageIndex = entry.handwritingPage ?: return
+        runCatching {
+            appContext.contentResolver.openInputStream(android.net.Uri.parse(entry.documentUri))?.use { input ->
+                val doc = codec.read(input)
+                handwritingIndex.retryPage(entry.documentUri, entry.modified, entry.size, doc, pageIndex, preferences.handwritingLanguage)
+            }
+        }
+    }
+
+    fun disableHandwritingPage(entry: BrowseEntry) {
+        val pageIndex = entry.handwritingPage ?: return
+        handwritingIndex.disablePage(entry.documentUri, entry.modified, entry.size, pageIndex, (cachedMeta(entry)?.pages ?: pageIndex + 1), preferences.handwritingLanguage)
     }
 
     /** Apply an edited toolbar layout live and persist (used by the toolbar customiser). */
@@ -4392,6 +4421,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun searchNotes(treeUri: String, startDocId: String, query: String): List<BrowseEntry> {
         val needle = query.trim()
         if (needle.isEmpty()) return emptyList()
+        val handwritingOn = settings.prefs.handwritingSearchEnabled
+        val handwritingLanguage = settings.prefs.handwritingLanguage
+        val canRecognize = handwritingOn && handwritingIndex.isDownloaded(handwritingLanguage)
         val out = ArrayList<BrowseEntry>()
         val seen = HashSet<String>()
         val stack = ArrayDeque<String>().apply { addLast(startDocId) }
@@ -4403,7 +4435,26 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                     stack.addLast(browseDocId(e.documentUri))
                 } else {
                     val display = com.xnotes.core.util.DocumentKind.stripSuffix(e.name)
-                    if (display.contains(needle, ignoreCase = true)) out.add(e)
+                    val nameMatches = display.contains(needle, ignoreCase = true)
+                    if (canRecognize && e.name.endsWith(".xnote", ignoreCase = true)) {
+                        val hits = handwritingIndex.searchOrIndex(e.documentUri, e.modified, e.size, needle, handwritingLanguage) {
+                            runCatching {
+                                appContext.contentResolver.openInputStream(android.net.Uri.parse(e.documentUri))?.use { input ->
+                                    codec.read(input)
+                                }
+                            }.getOrNull()
+                        }
+                        hits.firstOrNull()?.let { hit ->
+                            out.add(e.copy(
+                                handwritingText = hit.text,
+                                handwritingPage = hit.page,
+                                handwritingX = hit.x,
+                                handwritingY = hit.y,
+                                handwritingLowConfidence = hit.lowConfidence,
+                            ))
+                        }
+                        if (hits.isEmpty() && nameMatches) out.add(e)
+                    } else if (nameMatches) out.add(e)
                 }
             }
         }
@@ -4915,6 +4966,17 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun prevPage() { state.goToPage(state.prevPageIndex(state.currentPageIndex())); afterView() }
     fun nextPage() { state.goToPage(state.nextPageIndex(state.currentPageIndex())); afterView() }
     fun goToPage(index: Int) { state.goToPage(index); afterView() }
+
+    /** Center the recognized page-space position after opening a search hit. */
+    fun goToSearchPosition(page: Int, x: Double, y: Double) {
+        state.goToPage(page)
+        if (state.pageRects.isEmpty()) return
+        val content = state.fromPageSpace(page.coerceIn(0, state.pageRects.lastIndex.coerceAtLeast(0)), com.xnotes.core.geometry.Pt(x, y))
+        state.scrollX = content.x * state.zoom - state.viewportW / 2.0
+        state.scrollY = content.y * state.zoom - state.viewportH / 2.0
+        state.clampScroll()
+        afterView()
+    }
 
     fun toggleZoomLock() {
         zoomLocked = !zoomLocked

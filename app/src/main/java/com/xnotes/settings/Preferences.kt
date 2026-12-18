@@ -111,6 +111,10 @@ data class Preferences(
     val showCreateButton: Boolean = true,
     val showFolderCounts: Boolean = true,
     val showExtensions: Boolean = false,
+    /** Opt-in local indexing of .xnote vector handwriting. */
+    val handwritingSearchEnabled: Boolean = false,
+    /** "en" (English) or "zh" (Simplified Chinese). Each model is downloaded on demand. */
+    val handwritingLanguage: String = "zh",
 ) {
     /**
      * A new note's page size in document pixels. A named size is laid out under
@@ -214,6 +218,8 @@ data class Preferences(
         .put("show_create_button", showCreateButton)
         .put("show_folder_counts", showFolderCounts)
         .put("show_extensions", showExtensions)
+        .put("handwriting_search_enabled", handwritingSearchEnabled)
+        .put("handwriting_language", handwritingLanguage)
 
     companion object {
         val DEFAULT_ACCENT = Rgba(0, 230, 118, 255)
@@ -321,6 +327,8 @@ data class Preferences(
                 showCreateButton = o.optBoolean("show_create_button", true),
                 showFolderCounts = o.optBoolean("show_folder_counts", true),
                 showExtensions = o.optBoolean("show_extensions", false),
+                handwritingSearchEnabled = o.optBoolean("handwriting_search_enabled", false),
+                handwritingLanguage = o.optString("handwriting_language", "zh").let { if (it == "en") "en" else "zh" },
             )
         }
     }

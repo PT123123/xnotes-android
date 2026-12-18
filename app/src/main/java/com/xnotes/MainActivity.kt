@@ -750,6 +750,14 @@ private fun EditorScreen(
                 onImportFont = { importFontLauncher.launch(arrayOf("*/*")) },
                 onImportPdf = { importPdfLauncher.launch(arrayOf("application/pdf")) },
                 onOpenFile = { uri -> guarded(editor) { openTreeFile(uri) } },
+                onOpenSearchResult = { uri, page, x, y ->
+                    scope.launch {
+                        openInto(editor, uri)
+                        if (editor.noteOpen && editor.currentUri?.let { editor.isSameDocument(it, uri) } == true) {
+                            editor.goToSearchPosition(page, x, y)
+                        }
+                    }
+                },
                 onPickRoot = { pickRootLauncher.launch(null) },
                 onShareFile = { uri -> pendingShareUri = uri; showShareChooser = true },
                 onSaveCopyFile = { uri -> pendingSaveCopyUri = uri; saveCopyLauncher.launch("${stemOf(uri)}${kindOf(uri).suffix}") },

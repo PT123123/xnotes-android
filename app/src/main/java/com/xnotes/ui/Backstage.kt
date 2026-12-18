@@ -187,6 +187,7 @@ fun Backstage(
     onSelectView: (BackstageView) -> Unit,
     onImportPdf: () -> Unit,
     onOpenFile: (String) -> Unit,
+    onOpenSearchResult: (String, Int, Double, Double) -> Unit = { uri, _, _, _ -> onOpenFile(uri) },
     onPickRoot: () -> Unit,
     onShareFile: (String) -> Unit,
     onSaveCopyFile: (String) -> Unit,
@@ -209,6 +210,7 @@ fun Backstage(
     // A folder is required to import into; without one, send the user to pick a folder first.
     val calls = ExplorerCalls(
         openFile = onOpenFile,
+        openSearchResult = onOpenSearchResult,
         pickRoot = onPickRoot,
         importPdf = { if (editor.browseRoot != null) onImportPdf() else onPickRoot() },
         shareFile = onShareFile,
@@ -779,6 +781,7 @@ private fun NewItemMenuItems(
 /** What the explorer hands back to the activity: opening, sharing and exporting files it can't do itself. */
 private class ExplorerCalls(
     val openFile: (String) -> Unit,
+    val openSearchResult: (String, Int, Double, Double) -> Unit,
     val pickRoot: () -> Unit,
     val importPdf: () -> Unit,
     val shareFile: (String) -> Unit,
@@ -982,7 +985,7 @@ private fun ExplorerSection(
     val trimmed = query.trim()
     // When searching, recurse the whole subtree (debounced) and show only the matching notes — no
     // folders, since a deep hit doesn't belong to the folder the breadcrumb is sitting in.
-    val results by produceState<List<BrowseEntry>?>(emptyList(), root, currentDocId, trimmed, refreshKey, editor.noteOpen, editor.treeVersion) {
+    val results by produceState<List<BrowseEntry>?>(emptyList(), root, currentDocId, trimmed, refreshKey, editor.noteOpen, editor.treeVersion, editor.prefsVersion) {
         if (trimmed.isEmpty()) { value = emptyList(); return@produceState }
         value = null
         delay(250) // debounce keystrokes before walking the tree
@@ -1138,6 +1141,13 @@ private fun ExplorerSection(
             columnsPick = null
         }
     }
+    fun openEntry(e: BrowseEntry) {
+        val page = e.handwritingPage
+        val x = e.handwritingX
+        val y = e.handwritingY
+        if (page != null && x != null && y != null) callsNow.value.openSearchResult(e.documentUri, page, x, y)
+        else callsNow.value.openFile(e.documentUri)
+    }
     // Into Trash with an Undo, or through the delete-for-good dialog when Trash is off or can't take an item.
     fun remove(items: List<BrowseEntry>) {
         if (items.isEmpty()) return
@@ -1178,8 +1188,9 @@ private fun ExplorerSection(
                 when {
                     selection.isNotEmpty() -> toggleSelect(e)
                     e.isDir -> openFolder(e)
+                    e.handwritingPage != null -> openEntry(e)
                     prefsNow.value.tapPreviews -> previewing = e
-                    else -> callsNow.value.openFile(e.documentUri)
+                    else -> openEntry(e)
                 }
             },
             onLongClick = { e ->
@@ -1203,6 +1214,8 @@ private fun ExplorerSection(
                 saveCopy = { callsNow.value.saveCopyFile(it.documentUri) },
                 exportPdf = { callsNow.value.exportFilePdf(it.documentUri) },
                 preview = { previewing = it },
+                retryHandwriting = { e -> scope.launch { withContext(Dispatchers.IO) { editor.retryHandwritingPage(e) }; refreshKey++ } },
+                disableHandwriting = { e -> scope.launch { withContext(Dispatchers.IO) { editor.disableHandwritingPage(e) }; refreshKey++ } },
             ),
         )
     }
@@ -1228,7 +1241,14 @@ private fun ExplorerSection(
             layout == ExplorerLayout.TIMELINE && folderNames != null -> ({ e -> folderNames[e.parentDocId] })
             else -> null
         },
-        metaOverride = if (showRecent) ({ e -> recentByUri[e.documentUri]?.let { openedLabel(words, it.opened, now) } }) else null,
+        metaOverride = when {
+            searching -> ({ e -> e.handwritingText?.let { text ->
+                val marker = if (e.handwritingLowConfidence) context.getString(R.string.handwriting_low_confidence) else ""
+                context.getString(R.string.handwriting_search_hit, (e.handwritingPage ?: 0) + 1, text, marker)
+            } })
+            showRecent -> ({ e -> recentByUri[e.documentUri]?.let { openedLabel(words, it.opened, now) } })
+            else -> null
+        },
     ) }
     val pathText = (listOf(rootName ?: stringResource(R.string.folder)) + stack.map { it.second }).joinToString(" / ")
     // The Timeline opens on the month of the newest note, until a month is picked.
@@ -1238,7 +1258,7 @@ private fun ExplorerSection(
     }
     val shownMonth = timelineMonth ?: newestMonth
     fun previewActions(e: BrowseEntry) = PreviewActions(
-        open = { previewing = null; calls.openFile(e.documentUri) },
+        open = { previewing = null; openEntry(e) },
         openBeside = calls.openBeside(e.documentUri)?.let { go -> { previewing = null; go() } },
         share = { calls.shareFile(e.documentUri) },
         exportPdf = { calls.exportFilePdf(e.documentUri) },
@@ -1967,6 +1987,8 @@ internal fun EntryMenu(
     onShare: (() -> Unit)? = null,
     onSaveCopy: (() -> Unit)? = null,
     onExportPdf: (() -> Unit)? = null,
+    onRetryHandwriting: (() -> Unit)? = null,
+    onDisableHandwriting: (() -> Unit)? = null,
     onColor: ((Rgba?) -> Unit)? = null,
     pinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
@@ -1985,6 +2007,10 @@ internal fun EntryMenu(
             ColorCodeMenuContent { c -> onDismiss(); onColor?.invoke(c) }
         } else {
             if (onPreview != null) DropdownMenuItem(text = { Text(stringResource(R.string.preview)) }, onClick = { onDismiss(); onPreview() })
+            if (onRetryHandwriting != null) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.handwriting_retry_page)) }, onClick = { onDismiss(); onRetryHandwriting() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.handwriting_disable_page)) }, onClick = { onDismiss(); onDisableHandwriting?.invoke() })
+            }
             DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { onDismiss(); onRename?.invoke() })
             if (onMoveTo != null) DropdownMenuItem(text = { Text(stringResource(R.string.move_to_folder_ellipsis)) }, onClick = { onDismiss(); onMoveTo() })
             DropdownMenuItem(text = { Text(stringResource(R.string.copy)) }, onClick = { onDismiss(); onCopy?.invoke() })

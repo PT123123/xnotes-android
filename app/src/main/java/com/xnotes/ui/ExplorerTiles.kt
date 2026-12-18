@@ -102,6 +102,8 @@ internal class EntryActions(
     val saveCopy: (BrowseEntry) -> Unit,
     val exportPdf: (BrowseEntry) -> Unit,
     val preview: (BrowseEntry) -> Unit,
+    val retryHandwriting: (BrowseEntry) -> Unit,
+    val disableHandwriting: (BrowseEntry) -> Unit,
 )
 
 /** Everything an explorer layout draws from: the view, what's in it, and how to describe each item. */
@@ -261,6 +263,8 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onNameColor = e.color?.let { c -> { m.nameColor(c) } },
         onMoveTo = { m.moveTo(e) },
         onPreview = if (e.isDir) null else ({ m.preview(e) }),
+        onRetryHandwriting = if (e.handwritingPage != null) ({ m.retryHandwriting(e) }) else null,
+        onDisableHandwriting = if (e.handwritingPage != null) ({ m.disableHandwriting(e) }) else null,
         deleteLabel = b.deleteLabel,
     )
 }
